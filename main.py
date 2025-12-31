@@ -1,20 +1,82 @@
 import os
 import tempfile
 import wave
+import time
 import pyaudio
-import keyboard
+from pynput import mouse
 import pyautogui
 import pyperclip
 from groq import Groq
+import tkinter as tk
 
 # Set up Groq client
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
+# Mouse button state
+mouse_button_pressed = False
+listener = None
+
+# Status overlay window
+class StatusOverlay:
+    def __init__(self):
+        self.root = None
+        self.label = None
+
+    def show(self, text, color):
+        """Show or update the overlay with given text and color."""
+        if self.root is None:
+            self.root = tk.Tk()
+            self.root.overrideredirect(True)  # No window decorations
+            self.root.attributes('-topmost', True)  # Always on top
+            self.root.attributes('-alpha', 0.9)  # Slight transparency
+
+            # Position at top-center of screen
+            screen_width = self.root.winfo_screenwidth()
+            window_width = 200
+            x = (screen_width - window_width) // 2
+            self.root.geometry(f"{window_width}x40+{x}+10")
+
+            self.label = tk.Label(
+                self.root,
+                text=text,
+                font=("Arial", 14, "bold"),
+                fg="white",
+                bg=color,
+                padx=20,
+                pady=8
+            )
+            self.label.pack(fill="both", expand=True)
+        else:
+            self.label.config(text=text, bg=color)
+
+        self.root.update()
+
+    def hide(self):
+        """Hide the overlay."""
+        if self.root:
+            self.root.destroy()
+            self.root = None
+            self.label = None
+
+overlay = StatusOverlay()
+
+def on_click(x, y, button, pressed):
+    global mouse_button_pressed
+    # Mouse button 4 is x1 (back button), button 5 is x2 (forward button)
+    if button == mouse.Button.x1:
+        mouse_button_pressed = pressed
+
+def start_mouse_listener():
+    """Start a background mouse listener."""
+    global listener
+    listener = mouse.Listener(on_click=on_click)
+    listener.start()
 
 def record_audio(sample_rate=16000, channels=1, chunk=1024):
     """
-    Record audio from the microphone while the PAUSE button is held down.
+    Record audio from the microphone while mouse button 4 is held down.
     """
+    global mouse_button_pressed
     p = pyaudio.PyAudio()
     stream = p.open(
         format=pyaudio.paInt16,
@@ -24,14 +86,19 @@ def record_audio(sample_rate=16000, channels=1, chunk=1024):
         frames_per_buffer=chunk,
     )
 
-    print("Press and hold the PAUSE button to start recording...")
+    print("Press and hold Mouse Button 4 (side back button) to start recording...")
     frames = []
 
-    keyboard.wait("pause")  # Wait for PAUSE button to be pressed
-    print("Recording... (Release PAUSE to stop)")
+    # Wait for button press
+    while not mouse_button_pressed:
+        time.sleep(0.01)
 
-    while keyboard.is_pressed("pause"):
-        data = stream.read(chunk)
+    print("Recording... (Release to stop)")
+    overlay.show("Recording...", "#e74c3c")  # Red
+
+    # Record while button is held
+    while mouse_button_pressed:
+        data = stream.read(chunk, exception_on_overflow=False)
         frames.append(data)
 
     print("Recording finished.")
@@ -84,6 +151,10 @@ def copy_transcription_to_clipboard(text):
 
 
 def main():
+    # Start mouse listener in background
+    start_mouse_listener()
+    print("Mouse listener started.")
+
     while True:
         # Record audio
         frames, sample_rate = record_audio()
@@ -93,6 +164,7 @@ def main():
 
         # Transcribe audio
         print("Transcribing...")
+        overlay.show("Transcribing...", "#f39c12")  # Yellow/Orange
         transcription = transcribe_audio(temp_audio_file)
 
         # Copy transcription to clipboard
@@ -101,14 +173,18 @@ def main():
             print(transcription)
             print("Copying transcription to clipboard...")
             copy_transcription_to_clipboard(transcription)
+            overlay.show("Done!", "#27ae60")  # Green
             print("Transcription copied to clipboard and pasted into the application.")
+            time.sleep(0.5)  # Show "Done" briefly
+            overlay.hide()
         else:
             print("Transcription failed.")
+            overlay.hide()
 
         # Clean up temporary file
         os.unlink(temp_audio_file)
 
-        print("\nReady for next recording. Press PAUSE to start.")
+        print("\nReady for next recording. Press Mouse Button 4 to start.")
 
 
 if __name__ == "__main__":
